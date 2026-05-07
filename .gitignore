@@ -1,0 +1,10 @@
+build/
+build_*/
+.DS_Store
+.vscode/
+.idea/
+*.user
+CMakeLists.txt.user*
+compile_commands.json
+.cache/
+release/
