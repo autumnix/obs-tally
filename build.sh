@@ -13,9 +13,19 @@ if [[ -z "${QT_PREFIX}" ]]; then
 fi
 
 OBS_SRC="${OBS_SRC:-${PWD}/external/obs-studio}"
-if [[ ! -d "${OBS_SRC}/libobs" || ! -d "${OBS_SRC}/UI/obs-frontend-api" ]]; then
+if [[ ! -d "${OBS_SRC}/libobs" ]]; then
     echo "error: OBS source not found at ${OBS_SRC}"
     echo "       Clone with: git clone --depth=1 https://github.com/obsproject/obs-studio.git external/obs-studio"
+    exit 1
+fi
+
+# OBS 31 moved frontend/api/; older trees have UI/obs-frontend-api/.
+if [[ -d "${OBS_SRC}/frontend/api" ]]; then
+    OBS_FRONTEND_INCLUDE="${OBS_SRC}/frontend/api"
+elif [[ -d "${OBS_SRC}/UI/obs-frontend-api" ]]; then
+    OBS_FRONTEND_INCLUDE="${OBS_SRC}/UI/obs-frontend-api"
+else
+    echo "error: cannot find obs-frontend-api headers under ${OBS_SRC}"
     exit 1
 fi
 
@@ -25,7 +35,7 @@ mkdir -p "${BUILD_DIR}"
 cmake -S . -B "${BUILD_DIR}" \
     -DCMAKE_PREFIX_PATH="${QT_PREFIX}" \
     -DOBS_INCLUDE_DIR="${OBS_SRC}/libobs" \
-    -DOBS_FRONTEND_INCLUDE_DIR="${OBS_SRC}/UI/obs-frontend-api" \
+    -DOBS_FRONTEND_INCLUDE_DIR="${OBS_FRONTEND_INCLUDE}" \
     -DCMAKE_BUILD_TYPE=Release \
     "$@"
 

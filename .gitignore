@@ -1,5 +1,6 @@
 build/
 build_*/
+external/
 .DS_Store
 .vscode/
 .idea/

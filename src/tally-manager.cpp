@@ -149,27 +149,33 @@ void TallyManager::scanForProjectors()
 	if (!m_started)
 		return;
 
+	bool changed = false;
+
 	QSet<QWidget *> seen;
 	const auto topLevels = QApplication::topLevelWidgets();
 	for (QWidget *w : topLevels) {
 		if (!isProjectorWidget(w))
 			continue;
 		seen.insert(w);
-		if (!m_projectors.contains(w))
+		if (!m_projectors.contains(w)) {
 			attachProjector(w);
+			changed = true;
+		}
 	}
 
-	// Drop projectors whose underlying window is gone or hidden permanently.
+	// Drop projectors whose underlying window is gone.
 	QList<QWidget *> stale;
 	for (auto it = m_projectors.begin(); it != m_projectors.end(); ++it) {
 		QWidget *p = it.key();
 		if (!p || !seen.contains(p))
 			stale.append(p);
 	}
-	for (QWidget *p : stale)
+	for (QWidget *p : stale) {
 		detachProjector(p);
+		changed = true;
+	}
 
-	if (!stale.isEmpty() || seen.size() != m_projectors.size())
+	if (changed)
 		refresh();
 }
 
@@ -292,20 +298,9 @@ static QColor colorFromString(const QString &s, const QColor &fallback)
 	return QColor::fromRgb(r, g, b);
 }
 
-// obs_frontend_get_global_config() was deprecated in OBS 30 in favor of
-// obs_frontend_get_user_config(). Use whichever the build's headers expose.
-static config_t *plugin_config()
-{
-#if defined(OBS_FRONTEND_API_VERSION) && OBS_FRONTEND_API_VERSION >= 1
-	if (auto *c = obs_frontend_get_user_config())
-		return c;
-#endif
-	return obs_frontend_get_global_config();
-}
-
 void TallyManager::load()
 {
-	config_t *cfg = plugin_config();
+	config_t *cfg = obs_frontend_get_user_config();
 	if (!cfg)
 		return;
 
@@ -336,7 +331,7 @@ void TallyManager::load()
 
 void TallyManager::save() const
 {
-	config_t *cfg = plugin_config();
+	config_t *cfg = obs_frontend_get_user_config();
 	if (!cfg)
 		return;
 

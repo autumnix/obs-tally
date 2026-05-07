@@ -55,6 +55,11 @@ if(APPLE)
         find_path(OBS_FRONTEND_INCLUDE_DIR
             NAMES obs-frontend-api.h
             HINTS
+                # OBS 31+: frontend/api/
+                "${OBS_INCLUDE_DIR}/../frontend/api"
+                "${CMAKE_SOURCE_DIR}/external/obs-studio/frontend/api"
+                "${CMAKE_SOURCE_DIR}/../obs-studio/frontend/api"
+                # OBS <=30: UI/obs-frontend-api/
                 "${OBS_INCLUDE_DIR}/../UI/obs-frontend-api"
                 "${CMAKE_SOURCE_DIR}/external/obs-studio/UI/obs-frontend-api"
                 "${CMAKE_SOURCE_DIR}/../obs-studio/UI/obs-frontend-api"
