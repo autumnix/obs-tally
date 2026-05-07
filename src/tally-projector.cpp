@@ -12,8 +12,7 @@
 TallyProjector::TallyProjector(QWidget *watched, const TallyConfig &cfg)
 	: QWidget(nullptr,
 		  Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint |
-			  Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput |
-			  Qt::BypassWindowManagerHint),
+			  Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput),
 	  m_watched(watched),
 	  m_config(cfg)
 {

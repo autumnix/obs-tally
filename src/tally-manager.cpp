@@ -292,9 +292,20 @@ static QColor colorFromString(const QString &s, const QColor &fallback)
 	return QColor::fromRgb(r, g, b);
 }
 
+// obs_frontend_get_global_config() was deprecated in OBS 30 in favor of
+// obs_frontend_get_user_config(). Use whichever the build's headers expose.
+static config_t *plugin_config()
+{
+#if defined(OBS_FRONTEND_API_VERSION) && OBS_FRONTEND_API_VERSION >= 1
+	if (auto *c = obs_frontend_get_user_config())
+		return c;
+#endif
+	return obs_frontend_get_global_config();
+}
+
 void TallyManager::load()
 {
-	config_t *cfg = obs_frontend_get_global_config();
+	config_t *cfg = plugin_config();
 	if (!cfg)
 		return;
 
@@ -325,7 +336,7 @@ void TallyManager::load()
 
 void TallyManager::save() const
 {
-	config_t *cfg = obs_frontend_get_global_config();
+	config_t *cfg = plugin_config();
 	if (!cfg)
 		return;
 

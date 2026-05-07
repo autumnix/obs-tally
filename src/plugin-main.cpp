@@ -98,8 +98,9 @@ void obs_module_unload(void)
 		g_settings_dialog = nullptr;
 	}
 
-	QMetaObject::invokeMethod(
-		qApp, [] { TallyManager::instance().stop(); }, Qt::BlockingQueuedConnection);
+	// stop() is also called on OBS_FRONTEND_EVENT_EXIT; this is a safety net
+	// for any code path that unloads the module without firing that event.
+	TallyManager::instance().stop();
 
 	obs_log(LOG_INFO, "unloaded");
 }
