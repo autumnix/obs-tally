@@ -9,9 +9,12 @@
 #include <util/config-file.h>
 
 #include <QApplication>
+#include <QChar>
 #include <QEvent>
 #include <QMetaObject>
+#include <QRegularExpression>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QWidget>
 
@@ -29,32 +32,119 @@ bool isProjectorWidget(const QWidget *w)
 	return mo && QString::fromLatin1(mo->className()) == QStringLiteral("OBSProjector");
 }
 
-// Title formats (English):
-//   "Windowed Projector (Scene) - SceneName"
-//   "Windowed Projector (Preview) - SceneName"
-//   "Windowed Projector (Program)"
-//   "Windowed Projector (Source) - SourceName"
-//   "Fullscreen Projector (Scene) - SceneName"   etc.
-//   "Multiview Windowed - Horizontal Top"
+// Title parsing strategy.
 //
-// Returns the suffix scene/source name after the last " - ", or empty.
-QString extractSubjectName(const QString &title)
+// We never try to *parse* a scene name out of the title — scene names can
+// contain ":" or " - " (e.g. "LIVE - CAM 1"), and the bracketing locale
+// strings around them ("Projector - Scene: %1", "(Scene) - %1", etc.) vary
+// between OBS versions and translations. Instead we ask OBS for the actual
+// list of scene names and check whether the title ends with one of them.
+// That single rule covers every locale and every OBS version we've seen,
+// because the scene name is always the trailing token in the title.
+//
+// The dedicated Program/Preview/Multiview projectors have no scene name to
+// match, so we fall back to a regex looking for those tags as a trailing
+// segment of the title. Patterns cover both the modern OBS 32 format
+// ("Projector - Program") and the older OBS <=31 format
+// ("Windowed Projector (Program)" / "Fullscreen Projector (Program)").
+
+struct ProjectorMatch {
+	enum class Kind {
+		Unknown,
+		Multiview,
+		ProgramTag,
+		PreviewTag,
+		Scene,
+	};
+	Kind kind = Kind::Unknown;
+	QString sceneName; // populated when kind == Scene
+};
+
+// Returns true when `name` is a suffix of `title` AND is preceded by a
+// separator character (so a scene named "CAM 1" doesn't get mis-matched
+// inside a title like "...EYE CAM 1").
+bool titleEndsWithName(const QString &title, const QString &name)
 {
-	const int idx = title.lastIndexOf(QStringLiteral(" - "));
-	if (idx < 0)
-		return {};
-	return title.mid(idx + 3).trimmed();
+	if (name.isEmpty() || title.length() < name.length())
+		return false;
+	if (!title.endsWith(name))
+		return false;
+	const int prefixLen = title.length() - name.length();
+	if (prefixLen == 0)
+		return true; // pathological - the whole title is the name
+	const QChar prev = title.at(prefixLen - 1);
+	return prev.isSpace() || prev == QLatin1Char(':') || prev == QLatin1Char('-') ||
+	       prev == QLatin1Char('(') || prev == QLatin1Char('/');
 }
 
-bool titleHasTag(const QString &title, const char *englishTag)
+// English-locale tag regexes. Matches both modern "- Program" / ": Program"
+// suffixes and older "(Program)" suffixes, with optional surrounding spaces.
+// Future improvement: read these from a configurable list to support other
+// locales without recompilation.
+const QRegularExpression &multiviewRegex()
 {
-	// Check English tag literally; non-English locales fall back to scene-name match.
-	return title.contains(QString::fromLatin1(englishTag), Qt::CaseInsensitive);
+	static const QRegularExpression re(
+		QStringLiteral("(?:\\(\\s*Multiview\\s*\\)|[-:]\\s*Multiview\\b|"
+			       "\\bMultiview\\s+Windowed\\b)"),
+		QRegularExpression::CaseInsensitiveOption);
+	return re;
 }
 
-bool isMultiview(const QString &title)
+const QRegularExpression &programTagRegex()
 {
-	return title.contains(QStringLiteral("Multiview"), Qt::CaseInsensitive);
+	static const QRegularExpression re(
+		QStringLiteral("(?:\\(\\s*Program\\s*\\)|[-:]\\s*Program)\\s*$"),
+		QRegularExpression::CaseInsensitiveOption);
+	return re;
+}
+
+const QRegularExpression &previewTagRegex()
+{
+	static const QRegularExpression re(
+		QStringLiteral("(?:\\(\\s*Preview\\s*\\)|[-:]\\s*Preview)\\s*$"),
+		QRegularExpression::CaseInsensitiveOption);
+	return re;
+}
+
+ProjectorMatch matchProjectorTitle(const QString &rawTitle, const QStringList &knownScenes)
+{
+	ProjectorMatch out;
+	const QString title = rawTitle.trimmed();
+	if (title.isEmpty())
+		return out;
+
+	if (multiviewRegex().match(title).hasMatch()) {
+		out.kind = ProjectorMatch::Kind::Multiview;
+		return out;
+	}
+
+	// Pick the longest scene name that's a suffix of the title. Longest
+	// wins so "CAM 10" beats "CAM 1" when both happen to be valid scenes.
+	int bestLen = -1;
+	for (const QString &name : knownScenes) {
+		const int n = name.length();
+		if (n <= bestLen)
+			continue;
+		if (!titleEndsWithName(title, name))
+			continue;
+		bestLen = n;
+		out.sceneName = name;
+	}
+	if (!out.sceneName.isEmpty()) {
+		out.kind = ProjectorMatch::Kind::Scene;
+		return out;
+	}
+
+	if (programTagRegex().match(title).hasMatch()) {
+		out.kind = ProjectorMatch::Kind::ProgramTag;
+		return out;
+	}
+	if (previewTagRegex().match(title).hasMatch()) {
+		out.kind = ProjectorMatch::Kind::PreviewTag;
+		return out;
+	}
+
+	return out;
 }
 
 bool isFullscreen(const QWidget *w, const QString &title)
@@ -215,6 +305,21 @@ void TallyManager::readCurrentScenes()
 	m_studioMode = obs_frontend_preview_program_mode_active();
 	m_programScene = currentSceneName();
 	m_previewScene = m_studioMode ? currentPreviewName() : QString();
+	refreshSceneNames();
+}
+
+void TallyManager::refreshSceneNames()
+{
+	m_sceneNames.clear();
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+	m_sceneNames.reserve(static_cast<int>(scenes.sources.num));
+	for (size_t i = 0; i < scenes.sources.num; i++) {
+		const char *name = obs_source_get_name(scenes.sources.array[i]);
+		if (name && *name)
+			m_sceneNames << QString::fromUtf8(name);
+	}
+	obs_frontend_source_list_free(&scenes);
 }
 
 TallyState TallyManager::computeStateFor(const QWidget *projector) const
@@ -223,31 +328,33 @@ TallyState TallyManager::computeStateFor(const QWidget *projector) const
 		return TallyState::None;
 
 	const QString title = projector->windowTitle();
-	if (title.isEmpty() || isMultiview(title))
-		return TallyState::None;
-
 	if (!m_config.includeFullscreen && isFullscreen(projector, title))
 		return TallyState::None;
 
-	if (m_config.matchProgramPreview) {
-		if (titleHasTag(title, "(Program)"))
+	const ProjectorMatch match = matchProjectorTitle(title, m_sceneNames);
+
+	switch (match.kind) {
+	case ProjectorMatch::Kind::Multiview:
+	case ProjectorMatch::Kind::Unknown:
+		return TallyState::None;
+
+	case ProjectorMatch::Kind::ProgramTag:
+		return m_config.matchProgramPreview ? TallyState::Program : TallyState::None;
+
+	case ProjectorMatch::Kind::PreviewTag:
+		return (m_config.matchProgramPreview && m_studioMode) ? TallyState::Preview
+								      : TallyState::None;
+
+	case ProjectorMatch::Kind::Scene:
+		if (!m_config.matchScene)
+			return TallyState::None;
+		if (!m_programScene.isEmpty() && match.sceneName == m_programScene)
 			return TallyState::Program;
-		if (titleHasTag(title, "(Preview)") && m_studioMode)
+		if (m_studioMode && !m_previewScene.isEmpty() &&
+		    match.sceneName == m_previewScene)
 			return TallyState::Preview;
+		return TallyState::None;
 	}
-
-	if (!m_config.matchScene)
-		return TallyState::None;
-
-	const QString name = extractSubjectName(title);
-	if (name.isEmpty())
-		return TallyState::None;
-
-	if (!m_programScene.isEmpty() && name == m_programScene)
-		return TallyState::Program;
-	if (m_studioMode && !m_previewScene.isEmpty() && name == m_previewScene)
-		return TallyState::Preview;
-
 	return TallyState::None;
 }
 

@@ -52,12 +52,14 @@ private:
 	TallyState computeStateFor(const QWidget *projector) const;
 
 	void readCurrentScenes();
+	void refreshSceneNames();
 
 	QHash<QWidget *, QPointer<TallyProjector>> m_projectors;
 	QPointer<QTimer> m_scanTimer;
 
 	QString m_programScene;
 	QString m_previewScene;
+	QStringList m_sceneNames;
 	bool m_studioMode = false;
 
 	TallyConfig m_config;
