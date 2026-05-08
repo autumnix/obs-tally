@@ -45,7 +45,7 @@ Requirements:
 Install build dependencies and the OBS source headers:
 
 ```sh
-brew install cmake qt@6
+brew install cmake qt@6 simde
 git clone --depth=1 https://github.com/obsproject/obs-studio.git external/obs-studio
 ```
 
