@@ -69,15 +69,50 @@ if(APPLE)
         message(FATAL_ERROR "Could not find obs-frontend-api.h")
     endif()
 
+    # OBS source pulls SIMD intrinsics through `simde/`. Brew ships the headers.
+    if(NOT DEFINED SIMDE_INCLUDE_DIR)
+        find_path(SIMDE_INCLUDE_DIR
+            NAMES simde/x86/sse2.h
+            HINTS /opt/homebrew/include /usr/local/include
+        )
+    endif()
+    if(NOT SIMDE_INCLUDE_DIR)
+        message(FATAL_ERROR
+            "Could not find simde headers. Install with: brew install simde")
+    endif()
+
+    # Resolve the frontend api dylib (name has varied across OBS releases).
+    find_file(OBS_FRONTEND_API_LIB
+        NAMES obs-frontend-api.dylib libobs-frontend-api.dylib
+              libobs-frontend-api.1.dylib
+        HINTS "${OBS_FRAMEWORKS_DIR}"
+        NO_DEFAULT_PATH
+    )
+    if(NOT OBS_FRONTEND_API_LIB)
+        message(FATAL_ERROR "Could not locate obs-frontend-api dylib in ${OBS_FRAMEWORKS_DIR}")
+    endif()
+
+    # OBS's libobs/obs-config.h includes obsconfig.h, which is normally
+    # generated when building OBS itself. Plugins built against the OBS
+    # source tree without building OBS need a stub.
+    set(OBS_GENERATED_DIR "${CMAKE_BINARY_DIR}/obs-generated")
+    file(MAKE_DIRECTORY "${OBS_GENERATED_DIR}")
+    if(NOT EXISTS "${OBS_GENERATED_DIR}/obsconfig.h")
+        file(WRITE "${OBS_GENERATED_DIR}/obsconfig.h"
+            "#pragma once\n"
+            "#define OBS_RELEASE_CANDIDATE 0\n"
+            "#define OBS_BETA 0\n")
+    endif()
+
     add_library(libobs SHARED IMPORTED)
     set_target_properties(libobs PROPERTIES
         IMPORTED_LOCATION "${OBS_FRAMEWORKS_DIR}/libobs.framework/libobs"
-        INTERFACE_INCLUDE_DIRECTORIES "${OBS_INCLUDE_DIR}"
+        INTERFACE_INCLUDE_DIRECTORIES "${OBS_INCLUDE_DIR};${SIMDE_INCLUDE_DIR};${OBS_GENERATED_DIR}"
     )
 
     add_library(obs-frontend-api SHARED IMPORTED)
     set_target_properties(obs-frontend-api PROPERTIES
-        IMPORTED_LOCATION "${OBS_FRAMEWORKS_DIR}/libobs-frontend-api.dylib"
+        IMPORTED_LOCATION "${OBS_FRONTEND_API_LIB}"
         INTERFACE_INCLUDE_DIRECTORIES "${OBS_FRONTEND_INCLUDE_DIR}"
     )
 elseif(UNIX)
@@ -149,6 +184,17 @@ if(APPLE)
     set_target_properties(${PROJECT_NAME} PROPERTIES
         INSTALL_RPATH "@executable_path/../Frameworks;@loader_path/../../../Frameworks"
         BUILD_WITH_INSTALL_RPATH TRUE
+    )
+
+    # Homebrew's Qt frameworks have absolute install names baked in. Rewrite
+    # any LC_LOAD_DYLIB pointing at .../Qt*.framework/.../Qt* to @rpath so
+    # the plugin uses OBS's bundled Qt at runtime instead of loading a
+    # second Qt instance.
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND "${CMAKE_SOURCE_DIR}/cmake/macos/rewrite_qt_paths.sh"
+                "$<TARGET_FILE:${PROJECT_NAME}>"
+        COMMENT "Rewriting Qt load commands to @rpath"
+        VERBATIM
     )
 endif()
 
