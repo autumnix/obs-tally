@@ -42,11 +42,19 @@ Requirements:
 - [Homebrew](https://brew.sh)
 - An installed copy of OBS Studio at `/Applications/OBS.app`
 
-Install build dependencies and the OBS source headers:
+Install build dependencies, the OBS source headers, and a Qt that
+matches your installed OBS (Qt 6.8.3 for OBS 32):
 
 ```sh
-brew install cmake qt@6 simde
+brew install cmake simde
 git clone --depth=1 https://github.com/obsproject/obs-studio.git external/obs-studio
+
+# Qt that matches OBS exactly. Building against Homebrew's qt@6 (Qt 6.11)
+# will compile but the resulting plugin will fail to load with "Symbol not
+# found: QPainter::doSetPen" because OBS bundles older Qt at runtime.
+mkdir -p external/obs-deps-qt6
+curl -fsSL https://github.com/obsproject/obs-deps/releases/download/2025-08-23/macos-deps-qt6-2025-08-23-arm64.tar.xz \
+    | tar -xJ -C external/obs-deps-qt6
 ```
 
 Configure and build:
