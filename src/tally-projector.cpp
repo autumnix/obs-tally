@@ -48,13 +48,18 @@ void TallyProjector::applyConfig(const TallyConfig &cfg)
 
 void TallyProjector::setState(TallyState state)
 {
-	if (m_state == state)
-		return;
+	const bool changed = (m_state != state);
 	m_state = state;
+
+	// Always re-sync against the watched window. If the projector was hidden
+	// or minimized in place, syncToWatched() will hide the overlay even when
+	// the matched tally state hasn't changed.
 	if (m_state == TallyState::None || !m_config.enabled) {
 		hide();
-	} else {
-		syncToWatched();
+		return;
+	}
+	syncToWatched();
+	if (changed) {
 		raise();
 		update();
 	}
@@ -98,15 +103,22 @@ void TallyProjector::paintEvent(QPaintEvent *)
 
 void TallyProjector::syncToWatched()
 {
-	if (!m_watched)
+	if (!m_watched) {
+		hide();
 		return;
+	}
 
-	if (!m_watched->isVisible()) {
+	if (!m_watched->isVisible() || m_watched->isMinimized() ||
+	    m_watched->isHidden()) {
 		hide();
 		return;
 	}
 
 	const QRect frame = m_watched->frameGeometry();
+	if (!frame.isValid() || frame.isEmpty()) {
+		hide();
+		return;
+	}
 	setGeometry(frame);
 
 	if (m_state != TallyState::None && m_config.enabled) {
